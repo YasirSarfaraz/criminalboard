@@ -1,0 +1,237 @@
+import type { NodeType, RelationshipType } from '@/core/types'
+import type {
+  EntityExtractor,
+  ExtractedEntity,
+  ExtractedRelationship,
+  ExtractionResult,
+} from './types'
+
+/**
+ * A local, rule-based extractor.
+ *
+ * This ships as the default provider so the assistant works the moment you
+ * open the app — no key, no network, and no case data leaving the machine,
+ * which for anything resembling real police material is the only defensible
+ * default. It is genuinely useful for the job it does: turning a paragraph of
+ * "here's what happened" into a first draft of the board.
+ *
+ * It is a heuristic, and it says so. Everything it produces is proposed at low
+ * confidence for a human to accept, correct or throw away — see `ai/types.ts`
+ * for why a provider is never allowed to write to the graph directly.
+ *
+ * Swapping in a language model means implementing the same interface; nothing
+ * downstream changes.
+ */
+
+const ORG_SUFFIX =
+  /\b(holdings?|trust|ltd|limited|inc|llc|gmbh|s\.?a\.?|group|partners|bank|corporation|corp|company|co|freight|logistics|shipping|haulage|industries|ventures|capital|associates|services|solutions|enterprises|agency|consultanc(?:y|ies)|foundation|syndicate)\b/i
+
+const PLACE_HINT =
+  /\b(street|road|avenue|pier|dock|docks|warehouse|office|airport|station|hotel|port|terminal|depot|yard|house|building)\b/i
+
+const TITLE_PREFIX = /\b(mr|mrs|ms|miss|dr|prof|sgt|det|dci|ds|dc|inspector)\.?\s+$/i
+
+const MONTHS =
+  'january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec'
+
+const DATE_RE = new RegExp(
+  `\\b(\\d{1,2}\\s+(?:${MONTHS})|(?:${MONTHS})\\s+\\d{1,2}|\\d{4}-\\d{2}-\\d{2})\\b`,
+  'gi',
+)
+
+const MONEY_RE =
+  /(?:[€$£]\s?\d[\d,.]*\s?(?:m|k|bn|million|thousand|billion)?|\b\d[\d,.]*\s?(?:euros?|dollars?|pounds?)\b)/gi
+
+/** Words that start a sentence or follow punctuation — never a name on their own. */
+const STOPWORDS = new Set([
+  'the', 'a', 'an', 'he', 'she', 'they', 'it', 'we', 'i', 'this', 'that',
+  'there', 'then', 'when', 'where', 'who', 'what', 'why', 'how', 'his', 'her',
+  'their', 'our', 'my', 'and', 'but', 'so', 'if', 'on', 'in', 'at', 'to',
+  'from', 'by', 'for', 'with', 'was', 'were', 'is', 'are', 'has', 'had',
+  'three', 'two', 'one', 'four', 'five', 'no', 'not', 'after', 'before',
+  // Months and weekdays are dates, not entities. Without these, "on 3 March"
+  // quietly becomes a node called "March" sitting on the board.
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
+  'september', 'october', 'november', 'december',
+  'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec',
+  'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+])
+
+interface Candidate {
+  name: string
+  type: NodeType
+  sentence: string
+}
+
+/** Proper-noun runs: "Elena Sarkisyan", "Meridian Holdings", "Pier 14". */
+function findProperNouns(sentence: string): string[] {
+  const found: string[] = []
+  const re = /\b([A-Z][\w''-]*(?:\s+(?:of|de|van|der|the)\s+)?(?:\s+[A-Z][\w''-]*|\s+\d+)*)/g
+  let match: RegExpExecArray | null
+
+  while ((match = re.exec(sentence)) !== null) {
+    const raw = (match[1] ?? '').trim()
+    if (!raw) continue
+
+    // A single capitalised word at the very start of a sentence is usually
+    // just grammar, not a name.
+    const isSentenceStart = match.index === 0
+    const words = raw.split(/\s+/)
+    if (words.length === 1) {
+      if (isSentenceStart) continue
+      if (STOPWORDS.has(raw.toLowerCase())) continue
+      if (raw.length < 3) continue
+    }
+    if (STOPWORDS.has(words[0]?.toLowerCase() ?? '')) continue
+    // Drop runs that are entirely stopwords, e.g. a bare "March" or "May Day".
+    if (words.every((w) => STOPWORDS.has(w.toLowerCase()))) continue
+
+    found.push(raw)
+  }
+
+  return found
+}
+
+function classify(name: string, sentence: string, before: string): NodeType {
+  if (ORG_SUFFIX.test(name)) return 'organization'
+  if (PLACE_HINT.test(name)) return 'location'
+  if (TITLE_PREFIX.test(before)) return 'person'
+
+  // "at the Zurich office", "in Rotterdam"
+  const at = new RegExp(`\\b(?:at|in|near|from)\\s+(?:the\\s+)?${escape(name)}`, 'i')
+  if (at.test(sentence) && !/\bworks?\s+(?:at|for)\b/i.test(sentence)) return 'location'
+
+  // Two capitalised words with no other signal reads as a person.
+  return name.split(/\s+/).length >= 2 ? 'person' : 'custom'
+}
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Verb cues, in priority order — first match wins. */
+const RELATION_CUES: Array<[RegExp, RelationshipType, string]> = [
+  [/\b(contradict|disput|denies|denied|conflicts?)\b/i, 'contradicts', 'contradicts'],
+  [/\b(owns?|owned|controls?|subsidiar|parent of)\b/i, 'contains', 'owns'],
+  [/\b(paid|transferr?ed|sent|moved|wired)\b/i, 'leadsTo', 'paid'],
+  [/\b(audit|audited|investigat)\w*\b/i, 'relatedTo', 'audited'],
+  [/\b(work(?:s|ed)?\s+(?:at|for)|employ)\w*\b/i, 'createdBy', 'works at'],
+  [/\b(met|knows?|knew|spoke|contacted|called)\b/i, 'knows', 'knows'],
+  [/\b(saw|seen|spotted|witness)\w*\b/i, 'supports', 'witnessed'],
+  [/\b(at|in|near)\b/i, 'locatedAt', 'at'],
+]
+
+export const localExtractor: EntityExtractor = {
+  async extract(text: string): Promise<ExtractionResult> {
+    const sentences = text
+      .split(/(?<=[.!?])\s+|\n+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+
+    const byName = new Map<string, Candidate>()
+    const entities: ExtractedEntity[] = []
+    const relationships: ExtractedRelationship[] = []
+
+    for (const sentence of sentences) {
+      const names = findProperNouns(sentence)
+      const inSentence: string[] = []
+
+      for (const name of names) {
+        const at = sentence.indexOf(name)
+        const before = sentence.slice(Math.max(0, at - 12), at)
+        const type = classify(name, sentence, before)
+
+        const key = name.toLowerCase()
+        if (!byName.has(key)) {
+          byName.set(key, { name, type, sentence })
+          entities.push({
+            title: name,
+            type,
+            description: sentence,
+            tags: [],
+            // Heuristics, and honest about it. Everything lands unverified.
+            confidence: type === 'custom' ? 0.35 : 0.6,
+          })
+        }
+        inSentence.push(name)
+      }
+
+      // Money and dates become events in their own right — the two things a
+      // case timeline is actually built from.
+      const money = sentence.match(MONEY_RE);
+      const dates = sentence.match(DATE_RE);
+
+      if (money && money[0]) {
+        const title = `Payment — ${money[0].trim()}`
+        if (!byName.has(title.toLowerCase())) {
+          byName.set(title.toLowerCase(), { name: title, type: 'event', sentence })
+          entities.push({
+            title, type: 'event', description: sentence, tags: ['money'], confidence: 0.7,
+          })
+          for (const other of inSentence) {
+            relationships.push({
+              sourceTitle: other, targetTitle: title,
+              relationshipType: 'relatedTo', label: 'involved in', confidence: 0.45,
+            })
+          }
+        }
+      }
+
+      if (dates && dates[0] && inSentence.length > 0) {
+        const first = inSentence[0]
+        if (first) {
+          relationships.push({
+            sourceTitle: first, targetTitle: first,
+            relationshipType: 'relatedTo', label: `dated ${dates[0]}`, confidence: 0.5,
+          })
+        }
+      }
+
+      // Link everything named in the same sentence, using the strongest verb
+      // cue present. Co-occurrence is weak evidence, hence the low confidence.
+      let rel: RelationshipType = 'relatedTo'
+      let label = 'mentioned with'
+      for (const [re, type, lbl] of RELATION_CUES) {
+        if (re.test(sentence)) { rel = type; label = lbl; break }
+      }
+
+      for (let i = 0; i < inSentence.length - 1; i++) {
+        const a = inSentence[i]
+        const b = inSentence[i + 1]
+        if (!a || !b || a === b) continue
+        relationships.push({
+          sourceTitle: a, targetTitle: b,
+          relationshipType: rel, label, confidence: 0.4,
+        })
+      }
+    }
+
+    // Drop the self-links used only to carry a date.
+    const clean = relationships.filter((r) => r.sourceTitle !== r.targetTitle)
+
+    return { entities, relationships: clean }
+  },
+}
+
+/**
+ * Questions the extractor could not answer.
+ *
+ * Surfacing an unknown as an explicit open question is more useful — and far
+ * more honest — than inventing a plausible entity to fill the hole.
+ */
+export function openQuestions(text: string): string[] {
+  const questions: string[] = []
+  const lower = text.toLowerCase()
+
+  if (MONEY_RE.test(text) && !/\b(authoris|approv|signator|sign(?:ed)?)\w*\b/i.test(lower)) {
+    questions.push('Who authorised the payment?')
+  }
+  if (/\b(missing|disappear|vanish)\w*\b/i.test(lower)) {
+    questions.push('When was the last confirmed sighting?')
+  }
+  if (/\b(shell|front company|no employees)\b/i.test(lower)) {
+    questions.push('Who is the beneficial owner?')
+  }
+  MONEY_RE.lastIndex = 0
+  DATE_RE.lastIndex = 0
+
+  return questions
+}

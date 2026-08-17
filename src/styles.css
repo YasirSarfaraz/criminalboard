@@ -1,0 +1,180 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+
+/**
+ * VOID design tokens.
+ *
+ * The palette is intentionally narrow: four near-black surfaces, three text
+ * greys, one accent. Anything that needs to stand out earns it through glow in
+ * the 3D layer, not through colour in the 2D layer.
+ */
+@theme {
+  --color-void-950: #050507;
+  --color-void-900: #0a0a0f;
+  --color-void-850: #0e0e15;
+  --color-void-800: #14141d;
+  --color-void-700: #1e1e2a;
+  --color-void-600: #2a2a3a;
+
+  --color-mist-500: #6b7280;
+  --color-mist-300: #9ca3af;
+  --color-mist-100: #e5e7eb;
+
+  --color-accent: #7dd3fc;
+  --color-accent-dim: #38bdf8;
+
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out-quart: cubic-bezier(0.76, 0, 0.24, 1);
+}
+
+@layer base {
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+  }
+
+  body {
+    background: var(--color-void-950);
+    color: var(--color-mist-100);
+    /*
+      Dragging on a canvas app constantly sweeps across labels and captions,
+      and every one of those drags would otherwise leave a blue text
+      selection behind. Inputs opt back in below.
+    */
+    user-select: none;
+    -webkit-user-select: none;
+    font-family: var(--font-sans);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'ss01';
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* The canvas owns the pointer; only lift the cursor where the UI does. */
+  canvas {
+    display: block;
+    outline: none;
+    touch-action: none;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--color-accent) 30%, transparent);
+    color: #fff;
+  }
+
+  /* Scrollbars are a dead giveaway of a generic dashboard. Make them vanish. */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-void-600);
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-mist-500);
+  }
+
+  input,
+  textarea {
+    font: inherit;
+    color: inherit;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  input:focus,
+  textarea:focus,
+  button:focus {
+    outline: none;
+  }
+}
+
+@layer components {
+  /* The single surface treatment used by every floating panel. */
+  .void-panel {
+    background: color-mix(in oklab, var(--color-void-900) 82%, transparent);
+    backdrop-filter: blur(24px) saturate(140%);
+    -webkit-backdrop-filter: blur(24px) saturate(140%);
+    border: 1px solid color-mix(in oklab, var(--color-mist-100) 8%, transparent);
+    box-shadow:
+      0 1px 0 0 color-mix(in oklab, var(--color-mist-100) 5%, transparent) inset,
+      0 24px 60px -12px rgb(0 0 0 / 0.75);
+  }
+
+  .void-field {
+    background: color-mix(in oklab, var(--color-void-950) 60%, transparent);
+    border: 1px solid color-mix(in oklab, var(--color-mist-100) 7%, transparent);
+    border-radius: 0.5rem;
+    transition: border-color 160ms var(--ease-out-quint);
+  }
+
+  .void-field:focus-within {
+    border-color: color-mix(in oklab, var(--color-accent) 45%, transparent);
+  }
+
+  .void-key {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.35rem;
+    height: 1.35rem;
+    padding: 0 0.35rem;
+    border-radius: 0.3rem;
+    background: color-mix(in oklab, var(--color-mist-100) 8%, transparent);
+    border: 1px solid color-mix(in oklab, var(--color-mist-100) 8%, transparent);
+    font-size: 0.65rem;
+    font-weight: 500;
+    color: var(--color-mist-300);
+  }
+}
+
+@layer utilities {
+  .animate-rise {
+    animation: rise 320ms var(--ease-out-quint) both;
+  }
+
+  .animate-fade {
+    animation: fade 220ms var(--ease-out-quint) both;
+  }
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
