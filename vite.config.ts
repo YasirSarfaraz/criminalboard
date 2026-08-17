@@ -2,13 +2,13 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   /*
-    GitHub Pages serves this project from /criminalboard/, so the production
-    build needs that prefix on every asset URL. Dev stays at the root — using
-    the prefix locally would break `npm run dev`.
+    GitHub Pages serves this project from /criminalboard/, so the build needs
+    that prefix on every asset URL. Dev stays at the root — using the prefix
+    locally would break `npm run dev`.
   */
-  base: process.env.NODE_ENV === 'production' ? '/criminalboard/' : '/',
+  base: command === 'build' ? '/criminalboard/' : '/',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
@@ -30,4 +30,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))

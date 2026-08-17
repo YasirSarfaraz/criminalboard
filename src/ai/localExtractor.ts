@@ -24,7 +24,7 @@ import type {
  */
 
 const ORG_SUFFIX =
-  /\b(holdings?|trust|ltd|limited|inc|llc|gmbh|s\.?a\.?|group|partners|bank|corporation|corp|company|co|freight|logistics|shipping|haulage|industries|ventures|capital|associates|services|solutions|enterprises|agency|consultanc(?:y|ies)|foundation|syndicate)\b/i
+  /\b(holdings?|trust|ltd|limited|inc|llc|gmbh|s\.?a\.?|group|partners|bank|savings|financial|corporation|corp|company|co|freight|logistics|shipping|haulage|industries|ventures|capital|associates|services|solutions|enterprises|agency|consultanc(?:y|ies)|foundation|syndicate)\b/i
 
 const PLACE_HINT =
   /\b(street|road|avenue|pier|dock|docks|warehouse|office|airport|station|hotel|port|terminal|depot|yard|house|building)\b/i
@@ -49,6 +49,13 @@ const STOPWORDS = new Set([
   'their', 'our', 'my', 'and', 'but', 'so', 'if', 'on', 'in', 'at', 'to',
   'from', 'by', 'for', 'with', 'was', 'were', 'is', 'are', 'has', 'had',
   'three', 'two', 'one', 'four', 'five', 'no', 'not', 'after', 'before',
+  // Sentence openers. These lead a proper-noun run often enough that without
+  // them "On 12 March 2024 Marcus Reyes" is read as one very long name.
+  'however', 'meanwhile', 'later', 'during', 'according', 'both', 'several',
+  'following', 'shortly', 'subsequently', 'earlier', 'since', 'while',
+  'although', 'despite', 'under', 'over', 'between', 'within', 'about',
+  'around', 'once', 'first', 'next', 'last', 'all', 'some', 'many', 'most',
+  'each', 'every', 'another', 'other', 'of',
   // Months and weekdays are dates, not entities. Without these, "on 3 March"
   // quietly becomes a node called "March" sitting on the board.
   'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
@@ -73,20 +80,25 @@ function findProperNouns(sentence: string): string[] {
     const raw = (match[1] ?? '').trim()
     if (!raw) continue
 
-    // A single capitalised word at the very start of a sentence is usually
-    // just grammar, not a name.
-    const isSentenceStart = match.index === 0
+    // The run greedily swallows whatever opened the sentence, so "On 12 March
+    // 2024 Marcus Reyes withdrew…" arrives as a single match. Peel the opener
+    // off rather than rejecting the run, which used to lose the name with it.
     const words = raw.split(/\s+/)
-    if (words.length === 1) {
-      if (isSentenceStart) continue
-      if (STOPWORDS.has(raw.toLowerCase())) continue
-      if (raw.length < 3) continue
+    while (words.length > 0) {
+      const head = words[0]?.toLowerCase() ?? ''
+      if (STOPWORDS.has(head) || /^\d+$/.test(head)) words.shift()
+      else break
     }
-    if (STOPWORDS.has(words[0]?.toLowerCase() ?? '')) continue
-    // Drop runs that are entirely stopwords, e.g. a bare "March" or "May Day".
-    if (words.every((w) => STOPWORDS.has(w.toLowerCase()))) continue
+    // A trailing year belongs to the date, not to the name.
+    while (words.length > 1 && /^\d{4}$/.test(words[words.length - 1] ?? '')) {
+      words.pop()
+    }
+    if (words.length === 0) continue
 
-    found.push(raw)
+    const name = words.join(' ')
+    if (words.length === 1 && name.length < 3) continue
+
+    found.push(name)
   }
 
   return found
@@ -129,6 +141,14 @@ export const localExtractor: EntityExtractor = {
     const byName = new Map<string, Candidate>()
     const entities: ExtractedEntity[] = []
     const relationships: ExtractedRelationship[] = []
+    /*
+      Single capitalised words carrying no other signal — "Vasquez", "CCTV",
+      "Reyes". Each is either a short reference to a name given in full
+      somewhere else, or not an entity at all. Held back here and settled once
+      the whole text has been read, because the full name frequently appears in
+      a later sentence than the bare surname.
+    */
+    const unsettled = new Set<string>()
 
     for (const sentence of sentences) {
       const names = findProperNouns(sentence)
@@ -140,6 +160,7 @@ export const localExtractor: EntityExtractor = {
         const type = classify(name, sentence, before)
 
         const key = name.toLowerCase()
+        if (type === 'custom') unsettled.add(key)
         if (!byName.has(key)) {
           byName.set(key, { name, type, sentence })
           entities.push({
@@ -204,10 +225,47 @@ export const localExtractor: EntityExtractor = {
       }
     }
 
-    // Drop the self-links used only to carry a date.
-    const clean = relationships.filter((r) => r.sourceTitle !== r.targetTitle)
+    /*
+      Settle the bare single words. One that matches the first or last word of
+      a name given in full is the same entity — "Vasquez" is "Elena Vasquez",
+      not a second card standing next to her. One that matches nothing is
+      dropped along with its links; a lone "CCTV" on the board is noise, and
+      noise is worse than a gap because it looks like a finding.
+    */
+    const fullNames = entities.filter((e) => e.title.includes(' '))
+    const alias = new Map<string, string>()
+    for (const key of unsettled) {
+      const hit = fullNames.find((e) => {
+        const parts = e.title.toLowerCase().split(/\s+/)
+        return parts[0] === key || parts[parts.length - 1] === key
+      })
+      if (hit) alias.set(key, hit.title)
+    }
 
-    return { entities, relationships: clean }
+    const resolve = (title: string) => alias.get(title.toLowerCase()) ?? title
+    const kept = entities.filter((e) => !unsettled.has(e.title.toLowerCase()))
+    const live = new Set(kept.map((e) => e.title))
+
+    const seen = new Set<string>()
+    const clean = relationships
+      .map((r) => ({
+        ...r,
+        sourceTitle: resolve(r.sourceTitle),
+        targetTitle: resolve(r.targetTitle),
+      }))
+      // Self-links exist only to carry a date; they were never edges.
+      .filter((r) => r.sourceTitle !== r.targetTitle)
+      .filter((r) => live.has(r.sourceTitle) && live.has(r.targetTitle))
+      .filter((r) => {
+        // Folding a surname into its full name can produce the same edge twice.
+        const key = `${r.sourceTitle} ${r.targetTitle} ${r.relationshipType}`
+        const reverse = `${r.targetTitle} ${r.sourceTitle} ${r.relationshipType}`
+        if (seen.has(key) || seen.has(reverse)) return false
+        seen.add(key)
+        return true
+      })
+
+    return { entities: kept, relationships: clean }
   },
 }
 
