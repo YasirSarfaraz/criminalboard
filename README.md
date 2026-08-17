@@ -6,6 +6,8 @@
 
 It opens on a worked case: **Watergate, 1972–74**. Thirty entities, forty-two links, real archival photographs, and every claim carrying its source.
 
+![The Watergate case on the board — thirty cards joined by colour-coded, labelled string, with a key naming every relationship type](docs/preview-board.png)
+
 ---
 
 ## Why this exists
@@ -59,6 +61,10 @@ Every entity is a **card**: a photograph, a printed label, and a provenance stri
 
 Cards always turn to face you. The board is laid out **flat**, like a real evidence wall — depth would only make some cards tiny and others enormous without telling you anything.
 
+![A selected card beside the detail panel, showing three sourced facts with clickable citations, eight linked entities and an audit trail](docs/preview-card.png)
+
+Select a card and the panel on the right shows the same record in full: each fact with its citation, every entity it links to and in which direction, and who put it there.
+
 ### Confidence is the point
 
 Three states, visible everywhere — on the card, on the string, in the panel:
@@ -93,9 +99,13 @@ Drop, and you pick what the relationship *means*: contradicts, causes, located a
 
 Describe a case in plain language and it drafts the board.
 
-> *"A courier called Marcus Vale was paid $80,000 by Halcyon Freight on 3 March. He met Viktor Lang at the Rotterdam depot two days later."*
+> *"On 12 March 2024 Marcus Reyes withdrew £48,000 in cash from Northgate Savings and drove to the Halcyon Freight depot in Bristol. CCTV shows him meeting Elena Vasquez, who runs Halcyon Freight. Two days later a container booked under her name left Avonmouth Docks. Reyes denies knowing Vasquez."*
 
-→ Marcus Vale (Person), Halcyon Freight (Organisation), Payment — $80,000 (Event), Rotterdam (Location), the links between them, and an open question it couldn't answer.
+→ Marcus Reyes and Elena Vasquez (Person), Northgate Savings and Halcyon Freight (Organisation), Bristol and Avonmouth Docks (Location), Payment — £48,000 (Event), nine links including the *contradicts* between Reyes and Vasquez, and an open question it couldn't answer.
+
+It reads "Reyes" and "Vasquez" in the last sentence as the people already named in full, rather than standing up two more cards — and it doesn't invent an entity for "CCTV".
+
+![The assistant panel: a pasted paragraph turned into seventeen checkable proposals — seven entities typed as Person, Organization, Location and Event, plus the links between them, each marked unverified](docs/preview-assistant.png)
 
 **It proposes; it never writes.** Everything lands in a reviewable block, itemised and individually checkable. Nothing reaches the case until you accept it, accepted items are attributed to *Assistant* in the audit trail, and they start at **unverified** confidence until a human sources them.
 
