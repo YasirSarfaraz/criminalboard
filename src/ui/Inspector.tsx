@@ -11,6 +11,7 @@ import { useGraphStore } from '@/store/useGraphStore'
 import { useSessionStore } from '@/store/useSessionStore'
 import { useSelectedNode } from '@/store/selectors'
 import { createFact } from '@/data/factory'
+import { imageForNode } from '@/data/imagery'
 import { Field, IconButton, TextArea, TextInput, TypeDot } from './primitives'
 
 /**
@@ -138,13 +139,32 @@ export function Inspector() {
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
         {/* Identity */}
         <div className="flex items-start gap-3">
+          {/*
+            The same image the card shows on the board. Without it the panel
+            opens on a blank swatch beside a face the user is looking straight
+            at, which reads as a different record.
+          */}
           <span
-            className="mt-0.5 h-14 w-14 shrink-0 rounded-md border"
+            className="mt-0.5 h-14 w-14 shrink-0 overflow-hidden rounded-md border"
             style={{
               background: `${colorFor(node.type, node.color)}33`,
               borderColor: `${colorFor(node.type, node.color)}8c`,
             }}
-          />
+          >
+            <img
+              src={
+                node.imageUrl ??
+                // Same seed as NodeCard, or the two disagree.
+                imageForNode(
+                  node.type,
+                  node.id + node.title,
+                  colorFor(node.type, node.color),
+                )
+              }
+              alt=""
+              className="h-full w-full object-cover"
+            />
+          </span>
           <div className="min-w-0 flex-1 space-y-1.5">
             <input
               value={node.title}
